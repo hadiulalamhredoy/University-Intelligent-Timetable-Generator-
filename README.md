@@ -1,254 +1,156 @@
-# University-Intelligent-Timetable-Generator
-# University-Intelligent-Timetable-Generator
+# Intelligent University Timetable Optimization
 
-[![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](https://www.python.org/)
-[![Algorithm](https://img.shields.io/badge/Algorithm-A*%20Search%20%26%20Conflict%20Graph-brightgreen.svg)](#algorithmic-architecture)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
+CSE366 Artificial Intelligence course project. A constraint-aware timetabling system that builds
+university timetables with three AI techniques and compares them experimentally:
 
-An automated academic scheduling system designed to solve the **University Course Timetabling Problem (UCTP)** by combining **Graph Theory (Conflict Graph Modeling & DSATUR Graph Coloring)** with **A\* Informed State-Space Search**.
+- **CSP**: backtracking search with MRV, forward checking and optional LCV (finds *feasible* timetables)
+- **SA**: Simulated Annealing (optimises soft preferences)
+- **GA**: Genetic Algorithm with group-block crossover and repair (optimises soft preferences)
+- **CSP+SA**: hybrid, where CSP builds a feasible timetable and SA improves it
 
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [Algorithmic Architecture](#algorithmic-architecture)
-  - [1. Conflict Graph Modeling](#1-conflict-graph-modeling)
-  - [2. A\* State-Space Search](#2-a-state-space-search)
-  - [3. Forward Checking & Domain Pruning](#3-forward-checking--domain-pruning)
-- [Constraint Specification](#constraint-specification)
-- [Repository Structure](#repository-structure)
-- [Getting Started](#getting-started)
-- [Sample Output](#sample-output)
-- [Programmatic Usage & Customization](#programmatic-usage--customization)
-- [Scalability & Future Roadmap](#scalability--future-roadmap)
-- [License](#license)
-
----
-
-## Overview
-
-The **University Course Timetabling Problem (UCTP)** is a classic $\mathcal{NP}$-hard combinatorial optimization problem. Constructing a valid semester schedule requires assigning every lecture and laboratory session to a `(timeslot, room)` pair such that no faculty member, student cohort, or classroom is double-booked, while simultaneously optimizing schedule quality (such as minimizing student idle gaps and honoring instructor availability preferences).
-
-**University-Intelligent-Timetable-Generator** formulates course dependencies as an undirected **Conflict Graph** and explores valid partial schedules using **A\* Search** guided by **DSATUR (Degree of Saturation)** vertex ordering and an **admissible soft-constraint heuristic**.
-
----
-
-## Key Features
-
-- **Conflict Graph Formulation:** Automatically detects structural resource clashes (shared instructors and shared student cohorts) and builds an adjacency graph $G = (V, E)$.
-- **DSATUR + MRV Dynamic Variable Ordering:** Prioritizes the most constrained course sessions first using graph saturation degree, tie-broken by Minimum Remaining Values (MRV) and static vertex degree.
-- **Optimal A\* Search:** Evaluates partial schedules via $f(n) = g(n) + h(n)$ using a strictly admissible lower-bound heuristic to guarantee optimal soft-constraint minimization.
-- **Forward Checking:** Immediately prunes infeasible `(timeslot, room)` pairs from neighboring vertices upon each assignment, eliminating dead-end branches early.
-- **Configurable Penalty Weights:** Easily tune weights for student idle gaps, faculty idle gaps, non-preferred teaching slots, undesirable hours, and room capacity utilization.
-- **Zero External Dependencies:** Implemented cleanly using only the Python 3.9+ standard library (`heapq`, `dataclasses`, `collections`, `typing`).
-
----
-
-## Algorithmic Architecture
-
-### 1. Conflict Graph Modeling
-
-The scheduling domain is compiled into an undirected **Conflict Graph** $G = (V, E)$:
-
-- **Vertices ($V$):** Each vertex $v_i \in V$ represents an individual course session (e.g., `CSE-201 Lecture`, `CSE-202 Lab`) carrying metadata for enrollment count, required room type (`lecture` or `lab`), assigned instructor, and student batch.
-- **Conflict Edges ($E$):** An undirected edge $(v_i, v_j) \in E$ connects two sessions whenever they **cannot** be scheduled in the same timeslot:
-  1. **Instructor Clash:** $\text{Instructor}(v_i) = \text{Instructor}(v_j)$
-  2. **Student Cohort Clash:** $\text{Batch}(v_i) = \text{Batch}(v_j)$
-
-Scheduling timeslots is equivalent to **graph coloring**, where adjacent vertices in $G$ must receive distinct timeslot colors. At each search step, the next unscheduled vertex is chosen dynamically using the **DSATUR** criterion—selecting the vertex whose scheduled neighbors already occupy the highest number of distinct timeslots:
-
-$$
-\text{sat}(v) = \left|\{ \text{slot}(u) \mid u \in N(v) \cap V_{\text{assigned}} \}\right|
-$$
-
-Ties are broken by the **Minimum Remaining Values (MRV)** heuristic (smallest valid `(timeslot, room)` domain) and highest static vertex degree $\deg(v)$.
-
-### 2. A\* State-Space Search
-
-Each node $n$ in the A\* priority queue represents a partial schedule mapping $V_{\text{assigned}} \subseteq V$ to `(timeslot, room)` pairs, ranked by:
-
-$$
-f(n) = g(n) + h(n)
-$$
-
-- **Exact Path Cost $g(n)$:** The accumulated soft-constraint penalty of all currently scheduled sessions, including non-preferred faculty timeslots, undesirable hours, seat capacity waste, and finalized daily idle gaps.
-- **Admissible Heuristic $h(n)$:** A lower bound on the remaining soft-constraint penalty, calculated by summing the minimum possible incremental penalty across every unscheduled session $u \in V \setminus V_{\text{assigned}}$ over its currently valid domain $D(u)$:
-
-$$
-h(n) = \sum_{u \in V \setminus V_{\text{assigned}}} \min_{(t, r) \in D(u)} \Delta \text{cost}(u, t, r)
-$$
-
-Because $h(n)$ never overestimates the true remaining cost ($h(n) \le h^*(n)$), A\* Search is guaranteed to find a globally optimal timetable with respect to the configured penalty weights.
-
-### 3. Forward Checking & Domain Pruning
-
-Whenever a vertex $v$ is assigned a pair $(t, r)$:
-1. All adjacent vertices $u \in N(v)$ lose timeslot $t$ from their valid domains.
-2. All unscheduled vertices lose room $r$ at timeslot $t$ to preserve room exclusivity.
-3. If any unscheduled vertex $u \in V \setminus V_{\text{assigned}}$ ends up with an empty valid domain ($|D(u)| = 0$), the search state is pruned immediately before entering the open set.
-
----
-
-## Constraint Specification
-
-| Category | Type | Rule Description |
-| :--- | :--- | :--- |
-| **Hard** | Conflict Graph Exclusivity | Adjacent vertices $(v_i, v_j) \in E$ cannot be assigned the same timeslot. |
-| **Hard** | Room Exclusivity | At most one course session may occupy a given room $r$ during any timeslot $t$. |
-| **Hard** | Room Capacity & Type | Room capacity must satisfy $\text{Capacity}(r) \ge \text{Enrollment}(v)$ and match `lecture`/`lab` type. |
-| **Hard** | Faculty Availability | Sessions cannot be placed in an instructor's unavailable timeslots. |
-| **Soft** | Student Compactness | Penalizes idle free hours between classes on the same day for a student cohort. |
-| **Soft** | Faculty Compactness | Penalizes idle free hours between classes on the same day for an instructor. |
-| **Soft** | Faculty Preferences | Penalizes assignments outside an instructor's preferred teaching timeslots. |
-| **Soft** | Slot Desirability | Penalizes undesirable early-morning or late-evening timeslots. |
-| **Soft** | Room Utilization | Penalizes assigning small classes to disproportionately large lecture halls. |
-
----
-
-## Repository Structure
-
-```text
-University-Intelligent-Timetable-Generator/
-├── timetable_solver.py    # ConflictGraph, A* Search solver, DSATUR ordering & sample dataset
-└── README.md              # Project documentation, mathematical model & usage guide
+```
+Input data (courses, instructors, rooms, slots, constraints)
+        -> CSP | SA | GA | CSP+SA
+        -> performance comparison (runtime, hard violations, soft penalty, convergence)
+        -> final optimised timetable (CSV / JSON / PNG)
 ```
 
----
+Pure Python 3.10+ (numpy + matplotlib). No database or web server is needed.
+Step-by-step setup and usage: see `instructions.pdf`.
 
-## Getting Started
+## Quick start
 
-### Prerequisites
-
-- **Python 3.9 or higher** (No third-party packages required)
-
-### Installation & Execution
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/your-username/University-Intelligent-Timetable-Generator.git
-   cd University-Intelligent-Timetable-Generator
-   ```
-
-2. Run the timetable generator on the built-in university dataset:
-   ```bash
-   python timetable_solver.py
-   ```
-
----
-
-## Sample Output
-
-```text
-Conflict Graph G=(V, E): |V|=10 sessions, |E|=24 conflict edges, Max Degree=6, Graph Density=0.53
-Running A* Search with DSATUR Graph Ordering & Forward Checking...
-
-Optimal Schedule Found in 3.45 ms | Nodes Expanded: 11 | States Pruned: 4 | Soft Penalty Score: 1.54
-
-==============================================================================
- TIMETABLE FOR STUDENT COHORT: CSE-2025
-==============================================================================
-Timeslot       | Course     | Title                    | Room       | Instructor
-------------------------------------------------------------------------------
-Mon 09:00      | CSE-305    | Artificial Intelligence  | LH-102     | Dr. N. Jahan
-Mon 10:00      | CSE-309    | Computer Networks        | LH-102     | Prof. S. Karim
-Tue 09:00      | CSE-301    | Operating Systems        | LH-102     | Dr. A. Rahman
-Tue 10:00      | CSE-310    | Networks Lab             | CS-Lab-A   | Prof. S. Karim
-Tue 11:00      | CSE-302    | OS Kernel Lab            | CS-Lab-A   | Mr. T. Hasan
-
-==============================================================================
- TIMETABLE FOR STUDENT COHORT: CSE-2026
-==============================================================================
-Timeslot       | Course     | Title                    | Room       | Instructor
-------------------------------------------------------------------------------
-Mon 09:00      | CSE-201    | Data Structures          | LH-101     | Dr. A. Rahman
-Mon 10:00      | CSE-202    | Data Structures Lab      | CS-Lab-A   | Dr. A. Rahman
-Mon 11:00      | MAT-205    | Discrete Mathematics     | LH-101     | Prof. S. Karim
-Wed 09:00      | CSE-207    | Digital Logic Design     | LH-101     | Dr. N. Jahan
-Wed 11:00      | CSE-208    | Digital Logic Lab        | CS-Lab-A   | Mr. T. Hasan
+```bash
+pip install -r requirements.txt     # numpy, matplotlib, scipy, pytest
+python run.py demo                      # ~10 s: all algorithms on a small instance + charts
+python run.py solve --algo sa --size large
+python run.py compare                   # full experiment (about 5 min), writes results/
+python run.py ablation                  # CSP heuristics experiment
+python run.py stats                     # significance tests from results/runs.csv
+python -m pytest -q tests               # 27 unit tests
 ```
 
----
+`solve` options: `--algo {csp,sa,ga,csp+sa}`, `--size {small,medium,large,tight}`, `--seed N`,
+`--budget N` (cost evaluations), `--instance file.json`, `--out dir`.
+Outputs: timetable as `.csv`, `.json` and a weekly-grid `.png` per student group, plus a convergence chart.
 
-## Programmatic Usage & Customization
+## Project layout
 
-You can import `AStarTimetableSolver` and the domain models directly into your own scheduling pipeline and customize the soft-constraint weights:
-
-```python
-from timetable_solver import (
-    AStarTimetableSolver,
-    CourseSession,
-    Instructor,
-    Room,
-    Timeslot,
-)
-
-# Define timeslots, rooms, instructors, and course sessions
-timeslots = [
-    Timeslot(id=1, day="Mon", hour=9, label="Mon 09:00"),
-    Timeslot(id=2, day="Mon", hour=10, label="Mon 10:00"),
-]
-
-rooms = [
-    Room(id="R101", name="LH-101", capacity=60, room_type="lecture"),
-]
-
-instructors = [
-    Instructor(
-        id="I1",
-        name="Dr. A. Rahman",
-        unavailable_slots=frozenset(),
-        preferred_slots=frozenset({1, 2}),
-    ),
-]
-
-sessions = [
-    CourseSession(
-        id="S1",
-        course_code="CSE-201",
-        title="Data Structures",
-        instructor_id="I1",
-        batch_id="CSE-2026",
-        enrollment=55,
-        room_type="lecture",
-    ),
-]
-
-# Configure custom penalty weights
-custom_weights = {
-    "non_preferred_slot": 2.0,
-    "undesirable_slot": 3.0,
-    "room_waste_ratio": 1.0,
-    "student_idle_gap": 5.0,
-    "faculty_idle_gap": 2.5,
-}
-
-solver = AStarTimetableSolver(
-    sessions=sessions,
-    rooms=rooms,
-    timeslots=timeslots,
-    instructors=instructors,
-    weights=custom_weights,
-)
-
-result = solver.solve(max_expansions=50_000)
-if result:
-    schedule, penalty_score = result
-    print(f"Optimal schedule generated with penalty score: {penalty_score:.2f}")
+```
+run.py                    command-line interface
+timetable/
+  model.py                data model, cost function, repair operator
+  validator.py            INDEPENDENT hard-constraint checker + infeasibility proofs
+  generator.py            reproducible synthetic datasets (small/medium/large/tight)
+  csp.py  sa.py  ga.py    the three algorithms
+  experiments.py          fair comparison runner, statistics, CSP ablation
+  plots.py                matplotlib timetable grids and charts
+  storage.py              JSON / CSV import and export
+tests/test_timetable.py   27 unit tests
+results/                  experiment outputs (CSV, tables, charts) reported below
+instructions.pdf          step-by-step setup and usage guide
 ```
 
----
+## Problem model
 
-## Scalability & Future Roadmap
+One **meeting** = one class period of a course for a student group, taught by one instructor.
+A timetable assigns every meeting a `(slot, room)`; the week has 5 days x 6 periods = 30 slots.
 
-- **Weighted $A^*$ ($WA^*$) Mode:** Introduce an inflation factor $\epsilon > 1$ in $f(n) = g(n) + \epsilon \cdot h(n)$ to compute bounded-suboptimal schedules rapidly for large university-wide datasets ($500+$ course sessions).
-- **Multi-Hour Contiguous Lab Blocks:** Extend the domain generator to schedule 2-hour and 3-hour consecutive laboratory sessions atomically.
-- **CSV / JSON Data Loaders:** Add CLI flags to import department courses, faculty availability, and room inventories from external files and export generated timetables to CSV, PDF, and `.ics` calendar formats.
-- **Web Interface & REST API:** Wrap `AStarTimetableSolver` in a FastAPI backend paired with an interactive weekly timetable grid.
+**Hard constraints** (a timetable with any violation is invalid):
 
----
+1. a room hosts at most one meeting per slot
+2. an instructor teaches at most one meeting per slot
+3. a student group attends at most one meeting per slot
+4. room capacity >= enrollment
+5. room type matches (lecture room vs lab)
+6. an instructor is not scheduled in their unavailable slots
 
-## License
+**Soft constraints** (weighted penalties, lower is better): gaps in a group's day (3),
+instructor's undesired slots (2), more than 3 classes per day for an instructor (2),
+a course meeting twice on the same day (2), room more than twice the class size (1),
+first/last period of the day (1).
 
-This project is licensed under the **MIT License**. See the `LICENSE` file for details.
+Search cost = `1000 x hard violations + soft penalty`, so feasibility always dominates.
+
+## Algorithms
+
+| | Representation | Key operators |
+|---|---|---|
+| **CSP** | one variable per meeting, domain = valid (slot, room) pairs | MRV + degree tie-break, forward checking with undo trail, optional LCV, time limit |
+| **SA** | `(slot, room)` per meeting | move one meeting (70%) or swap two (30%); geometric cooling T 2.0 to 0.05 |
+| **GA** | same list as a chromosome | tournament selection (3), group-block crossover (0.9), mutation ~1 gene/child, elitism 2, **repair** of clashes, population 20 |
+| **CSP+SA** | CSP result as SA's start | SA with the same budget |
+
+Fairness rules: SA, GA and CSP+SA get the **same number of cost evaluations**; each algorithm's
+parameters were tuned with a comparable small sweep (documented in `sa.py` / `ga.py`); instances
+are fixed per size and runs differ only by random seed; **every result is re-checked by
+`validator.py`**, which shares no code with the solvers' cost function (0 disagreements in 160 runs).
+
+## Results
+
+10 runs per algorithm and size (instance seed 1; run seeds 1000-1009). Soft penalty is the mean ± std over feasible
+runs (lower is better); the 160 runs are all in `results/runs.csv`.
+
+| Size | Meetings | Algorithm | Feasible | Soft penalty | Best | Runtime (s) | Evals |
+|---|---|---|---|---|---|---|---|
+| small | 20 | CSP | 100% | 57.5 ± 14.5 | 34 | 0.00 | 20 |
+| small | 20 | SA | 100% | 3.0 ± 0.0 | 3 | 0.17 | 10000 |
+| small | 20 | GA | 100% | 3.0 ± 0.0 | 3 | 0.35 | 10000 |
+| small | 20 | CSP+SA | 100% | 3.0 ± 0.0 | 3 | 0.18 | 10000 |
+| medium | 40 | CSP | 100% | 90.7 ± 10.8 | 80 | 0.00 | 40 |
+| medium | 40 | SA | 100% | 1.0 ± 0.0 | 1 | 0.62 | 20000 |
+| medium | 40 | GA | 100% | 1.1 ± 0.3 | 1 | 1.17 | 20000 |
+| medium | 40 | CSP+SA | 100% | 1.0 ± 0.0 | 1 | 0.60 | 20000 |
+| large | 95 | CSP | 100% | 250.7 ± 19.3 | 230 | 0.02 | 95 |
+| large | 95 | SA | 100% | 10.2 ± 0.4 | 10 | 2.02 | 30000 |
+| large | 95 | GA | 100% | 12.5 ± 1.0 | 11 | 3.93 | 30000 |
+| large | 95 | CSP+SA | 100% | 10.3 ± 0.5 | 10 | 2.04 | 30000 |
+| tight | 106 | CSP | 100% | 276.9 ± 19.8 | 233 | 0.00 | 109 |
+| tight | 106 | SA | 100% | 82.3 ± 5.4 | 74 | 2.29 | 30000 |
+| tight | 106 | GA | 100% | 74.9 ± 5.3 | 63 | 5.01 | 30000 |
+| tight | 106 | CSP+SA | 100% | 81.1 ± 4.1 | 74 | 2.30 | 30000 |
+
+Statistical tests (Mann-Whitney U, `results/significance.md`):
+
+| Size | Comparison | p-value | Verdict |
+|---|---|---|---|
+| medium | SA vs GA | 0.37 | no significant difference |
+| large | SA vs GA | 0.0002 | **SA better** |
+| tight | SA vs GA | 0.0097 | **GA better** |
+| large | SA vs CSP+SA | 0.65 | no significant difference |
+| tight | SA vs CSP+SA | 0.76 | no significant difference |
+
+**What the experiments show**
+
+1. **CSP alone gives valid but poor timetables.** It is instant and always feasible here, but its soft penalty is 20-25x worse
+   than SA/GA on large instances, because it ignores preferences. CSP answers "is there a valid timetable?"; SA/GA answer "which is best?".
+2. **On easy instances all optimisers tie.** Small and medium reach the same optimum (3 and 1).
+3. **The winner depends on how constrained the instance is.** On the large, roomy instance SA beats GA (10.2 vs 12.5) and is
+   about 2x faster per evaluation. On the crowded "tight" instance GA wins (74.9 vs 82.3): its repair operator keeps every
+   candidate nearly valid, while SA starts with many violations and needs ~9,000 evaluations to become feasible
+   (see `results/convergence_tight.png`).
+4. **The CSP+SA hybrid gives no measurable gain** over plain SA (p = 0.65 and 0.76); SA already reaches feasibility by itself on these sizes.
+
+### CSP heuristic ablation (4 "tight" instances, 5 s limit)
+
+| Configuration | Instance 1 (106) | Instance 2 (82) | Instance 3 (92, impossible) | Instance 4 (103) | Solved |
+|---|---|---|---|---|---|
+| MRV + FC | 106 nodes | 82 nodes | >680,275 (timeout) | 103 nodes | 3/4 |
+| MRV + FC + LCV | 106 nodes | 82 nodes | >448,885 (timeout) | 103 nodes | 3/4 |
+| FC only (no MRV) | >1,723,166 (timeout) | >1,949,722 (timeout) | >1,149,679 (timeout) | 103 nodes | 1/4 |
+| MRV only (no FC) | 106 nodes | 82 nodes | >518,036 (timeout) | 103 nodes | 3/4 |
+| plain backtracking | >1,056,046 (timeout) | >1,008,090 (timeout) | >974,411 (timeout) | 103 nodes | 1/4 |
+
+- **MRV is the decisive heuristic**: with it, a solution is found with zero backtracking (nodes = number of meetings); without it, the search
+  runs past a million nodes and times out.
+- **Forward checking and LCV made no measurable difference here**, since MRV already avoids dead ends on these instances.
+- **Instance 3 is impossible**: instructor Dr. E must teach 28 meetings but is available for only 25 slots. CSP cannot prove this by search
+  (a 90 s run visited 8.3 million nodes without an answer), but `validator.necessary_conditions()` proves it instantly by counting.
+
+## Limitations
+
+- Data is **synthetic**, generated from a seed; no real university data was used.
+- Results come from **one fixed instance per size**, with 10 runs of different seeds each; conclusions are about these instances, not all timetabling problems.
+- Each meeting is exactly one period; no multi-period labs, no per-room equipment, no travel time.
+- Algorithm parameters were tuned with small sweeps (3 seeds), not exhaustively.
+- Python runtime is not representative of an optimised implementation; the *evaluation count* is the fair measure.
